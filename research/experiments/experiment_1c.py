@@ -4,6 +4,7 @@ import math
 import os
 from pathlib import Path
 
+import matplotlib.pyplot as plt
 import numpy as np
 import polars as pl
 import sf_quant.data as sfd
@@ -197,6 +198,74 @@ def neutralize_panel(
             )
         )
     return pl.concat(out_frames)
+
+
+def save_diagnostics_table(df: pl.DataFrame, title: str, filepath: Path) -> None:
+    headers = [
+        "Horizon",
+        "Component",
+        "Mode",
+        "Valid Days",
+        "Mean 1d IC",
+        "Ann. ICIR",
+        "1d T-Stat",
+        "% Pos Days",
+        "Mean 20d IC",
+    ]
+
+    cell_text = []
+    tstats = []
+    for row in df.iter_rows(named=True):
+        tstat = row["tstat_1d"]
+        tstats.append(tstat)
+        cell_text.append([
+            row["horizon"],
+            row["component"],
+            row["mode"],
+            f"{row['n_days']:,}",
+            f"{row['mean_ic_1d']:+.5f}" if np.isfinite(row["mean_ic_1d"]) else "N/A",
+            f"{row['ann_icir_1d']:+.2f}" if np.isfinite(row["ann_icir_1d"]) else "N/A",
+            f"{tstat:+.2f}" if np.isfinite(tstat) else "N/A",
+            f"{row['pct_pos_1d']:.1f}%" if np.isfinite(row["pct_pos_1d"]) else "N/A",
+            f"{row['mean_ic_20d']:+.5f}" if np.isfinite(row["mean_ic_20d"]) else "N/A",
+        ])
+
+    n_rows = len(cell_text)
+    fig, ax = plt.subplots(figsize=(11.5, n_rows * 0.34 + 1.4))
+    ax.axis("off")
+    ax.set_title(title, fontweight="bold", fontsize=13, pad=14, color="#1a1a1a")
+
+    table = ax.table(
+        cellText=cell_text,
+        colLabels=headers,
+        loc="center",
+        cellLoc="center",
+    )
+    table.auto_set_font_size(False)
+    table.set_fontsize(9.5)
+    table.scale(1.0, 1.55)
+
+    for (r, _), cell in table.get_celld().items():
+        cell.set_edgecolor("#d0d7de")
+        cell.set_linewidth(0.6)
+        if r == 0:
+            cell.set_facecolor("#1f3a5f")
+            cell.set_text_props(weight="bold", color="white")
+        else:
+            t_val = tstats[r - 1]
+            if r == 1:
+                cell.set_facecolor("#e6f4ea")
+                cell.set_text_props(weight="bold", color="#0f5132")
+            elif np.isfinite(t_val) and t_val >= 2.0:
+                cell.set_facecolor("#f1f8f3")
+            elif np.isfinite(t_val) and t_val < 0:
+                cell.set_facecolor("#fdf2f2" if r % 2 == 1 else "#fae8e8")
+            else:
+                cell.set_facecolor("#ffffff" if r % 2 == 1 else "#f6f8fa")
+
+    plt.tight_layout()
+    plt.savefig(filepath, dpi=300, bbox_inches="tight", facecolor="white")
+    plt.close()
 
 
 # 1. Load daily assets, risk-free rate, and active-scope quarterly fundamentals
@@ -467,6 +536,8 @@ for h in HORIZONS:
 summary_df = pl.DataFrame(rows).sort(["tstat_1d"], descending=True, nulls_last=True)
 summary_df.write_csv(results_folder / "diagnostics_ic_summary.csv")
 
-pl.Config.set_tbl_rows(30)
-pl.Config.set_tbl_cols(10)
-print(summary_df)
+save_diagnostics_table(
+    summary_df,
+    "SF De-leveraging I — Multi-Horizon & Barra-Neutral Rank IC Diagnostics (2016–2018 Train)",
+    results_folder / "diagnostics_ic_summary.png",
+)
